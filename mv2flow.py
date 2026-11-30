@@ -779,7 +779,9 @@ def startup_collection_blocks(mm, segs, known_branches, decode_jump, fmt="PE"):
         return []
     decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
     decoder.detail = True
-    mask_rx = re.compile(rb'[\x40-\x4f]?[\xb8-\xbf]\x0a\x01\x00\x00')
+    # Overlap candidates: a preceding displacement byte may look like a REX
+    # prefix. Decode both starts and let the complete CFG proof decide.
+    mask_rx = re.compile(rb'(?=[\x40-\x4f]?[\xb8-\xbf]\x0a\x01\x00\x00)')
     detail_rx = re.compile(rb'[\x48-\x4f]\x8b[\x80-\xbf]\x28\x02\x00\x00')
     def reg(op):
         return op.reg if op.type == x86.X86_OP_REG else None
@@ -794,6 +796,7 @@ def startup_collection_blocks(mm, segs, known_branches, decode_jump, fmt="PE"):
     def decode(off, end, count):
         return list(decoder.disasm(bytes(mm[off:min(off + count * 15, end)]), off, count=count))
     proofs = []
+    proved_branches = set(known_branches)
     for seg in segs:
         end = seg.off + seg.filesz
         for seed in mask_rx.finditer(mm, seg.off, end):
@@ -802,7 +805,7 @@ def startup_collection_blocks(mm, segs, known_branches, decode_jump, fmt="PE"):
                 continue
             mask_ins, load, cmp_ins = head
             branch = cmp_ins.address + cmp_ins.size
-            if branch in known_branches or not _manifest_compare(cmp_ins):
+            if branch in proved_branches or not _manifest_compare(cmp_ins):
                 continue
             try:
                 mask, obj = reg(mask_ins.operands[0]), reg(load.operands[0])
@@ -921,6 +924,7 @@ def startup_collection_blocks(mm, segs, known_branches, decode_jump, fmt="PE"):
                 continue
             position, finish, reason = details[0]
             original = b'\x0f\x8e' + struct.pack('<i', position - branch - 6)
+            proved_branches.add(branch)
             proofs.append(BlockProof(branch, seed.start(), position, finish, safe,
                                      original, b'\x90' * 6,
                                      'original' if current == original else 'patched',
