@@ -137,6 +137,9 @@ The Windows build's in-memory `chrome.dll` patcher, process-memory verification/
 
 The Windows release feed currently publishes a Windows GUI ZIP; it does not provide a Linux application asset, so the Windows self-updater has no Linux package to install. The Linux source remains directly runnable with the system Python and GTK 4. A functional MV2 extension check should be performed manually with the installed browser version after patching; do not infer compatibility for an unrecognized build.
 
+Optional startup defaults and the separate menu animation option are documented in
+[Optional binary modes](docs/binary-modes.md).
+
 ## Scheduled browser builds (`mv2build.py`)
 
 `mv2build.py` is a separate, non-interactive Linux build script. It resolves the latest
@@ -222,34 +225,6 @@ The script exits with status **1** if any target failed, **0** otherwise (includ
 when everything was already built). `--keep-work` preserves downloads/extracted
 files for diagnostics; `--work-dir /path` selects a filesystem with enough space.
 The output-directory lock prevents overlapping scheduled runs using that directory.
-
-### Daily GitHub releases
-
-[Daily MV2 release](.github/workflows/daily-release.yml) runs every day at
-01:15 UTC (03:15 at fixed GMT+2) and can also be started from **Actions → Daily MV2 release → Run workflow**.
-Commit the workflow to the repository's default branch to activate its schedule.
-GitHub Actions schedules can be delayed; they are not an exact 24-hour timer.
-See [GitHub's scheduling documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
-
-The release title and tag use the Tallinn calendar date in `DDMMYYYY` format,
-for example `25112026`. The job runs all default `mv2build` targets, without the
-opt-in universal variants. Releases contain verified archives, their JSON
-manifests, `SHA256SUMS`, and `build.log`. Unsupported/failed targets are omitted
-and noted in the release; the workflow still reports failure for visibility.
-If no archives pass verification, no release is created. Diagnostic logs are
-retained as Actions artifacts for 14 days.
-
-Failures automatically create an Issue per failed target with its browser version
-(if resolved), error details, source commit, release date and Actions/log link.
-Repeated failures update the existing open automated Issue for that target.
-Setup, verification and publication errors also create a workflow-level Issue.
-Issues require the built-in token's `issues: write` permission, enabled in the workflow.
-
-Uploads are staged in a draft before publication. A same-day rerun can resume a
-draft; an already published dated release is left intact. The workflow uses the
-built-in `GITHUB_TOKEN` with `contents: write`; no personal token is required.
-
-### Local systemd timer
 
 For an unattended run approximately every two days, use a systemd user timer.
 Replace the paths below with your absolute checkout and output paths. Do not use

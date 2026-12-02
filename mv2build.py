@@ -40,6 +40,7 @@ DEFAULT_TARGETS = TARGETS
 TARGETS += ('chromium-universal', 'chromium-universal-glibc')
 GOOGLE_DEB = 'https://dl.google.com/linux/chrome/deb/'
 CFT = 'https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json'
+OMAHA_WINDOWS_VERSION = '10.0.26100'  # Windows 11 24H2. Omaha checks the build number.
 SNAPSHOTS = 'https://storage.googleapis.com/chromium-browser-snapshots/Linux_x64/'
 APPIDS = dict(zip(CHANNELS, (
     '8A69D345-D564-463C-AFF1-A69D9E530F96',
@@ -146,13 +147,17 @@ def resolve(target):
     if target.startswith('chrome-win64-'):
         channel = target.removeprefix('chrome-win64-')
         body = (f'<request protocol="3.0" updater="Omaha" updaterversion="1.3.36.372" ismachine="0">'
-                f'<os platform="win" version="10.0" arch="x64"/>'
+                f'<os platform="win" version="{OMAHA_WINDOWS_VERSION}" arch="x64"/>'
                 f'<app appid="{{{APPIDS[channel]}}}" version="0.0.0.0" ap="x64-{channel}">'
                 '<updatecheck/></app></request>').encode()
         root = ET.fromstring(fetch('https://tools.google.com/service/update2', body))
-        update = root.find('./app/updatecheck')
-        if update is None or update.get('status') != 'ok':
-            raise BuildError(f'Omaha returned no full installer for {target}')
+        app = root.find('app')
+        update = app.find('updatecheck') if app is not None else None
+        status = (update.get('status') if update is not None
+                  else app.get('status') if app is not None else None)
+        if status != 'ok' or update is None:
+            raise BuildError(f'Omaha returned no full installer for {target} '
+                             f'(Windows {OMAHA_WINDOWS_VERSION}; status: {status or "missing"})')
         manifest = update.find('manifest')
         version = safe_name(manifest.attrib['version'])
         packages = manifest.findall('./packages/package')
@@ -210,11 +215,21 @@ def resolve(target):
         commit = revisions['got_revision']
         if not re.fullmatch(r'[a-f0-9]{40}', commit):
             raise BuildError('Invalid snapshot source commit')
-        raw = metadata(f'https://chromium.googlesource.com/chromium/src/+/{commit}/chrome/VERSION?format=TEXT')
-        fields = dict(line.split('=', 1) for line in base64.b64decode(raw).decode().splitlines() if '=' in line)
-        version = safe_name('.'.join(fields[k] for k in ('MAJOR', 'MINOR', 'BUILD', 'PATCH')))
+        try:
+            raw = metadata(f'https://chromium.googlesource.com/chromium/src/+/{commit}/chrome/VERSION?format=TEXT')
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            # The snapshot and its REVISIONS can be published before Gitiles
+            # exposes this commit. Keep the official revision as the identity.
+            version = f'r{revision}'
+            filename = f'chromium-snapshot-{version}.tar.zst'
+        else:
+            fields = dict(line.split('=', 1) for line in base64.b64decode(raw).decode().splitlines() if '=' in line)
+            version = safe_name('.'.join(fields[k] for k in ('MAJOR', 'MINOR', 'BUILD', 'PATCH')))
+            filename = f'chromium-snapshot-{version}-r{revision}.tar.zst'
         return Release(target, version, SNAPSHOTS + revision + '/chrome-linux.zip', 'zip',
-                       f'chromium-snapshot-{version}-r{revision}.tar.zst', revision=revision)
+                       filename, revision=revision)
     raise BuildError(f'Unknown target: {target}')
 
 
@@ -371,6 +386,29 @@ def patch(binary, logfile):
     os.replace(replacement, binary)
 
 
+def add_windows_portable_tools(root, target, optimize):
+    """Ship a launch and release-check entry point for the extracted browser."""
+    if not (root / 'chrome.exe').is_file():
+        raise BuildError('Windows portable payload has no chrome.exe at its root')
+    channel = target.rsplit('-', 1)[-1]
+    if channel not in CHANNELS or target not in TARGETS:
+        raise BuildError('Unexpected Windows portable target')
+    profile = '%LOCALAPPDATA%\\Chromium-MV2\\' + target
+    launcher = (
+        '@echo off\r\n'
+        'setlocal\r\n'
+        f'"%~dp0chrome.exe" --user-data-dir="{profile}" %*\r\n'
+    )
+    (root / 'Launch-MV2-Chrome.cmd').write_bytes(launcher.encode('ascii'))
+    shutil.copyfile(HERE / 'mv2updates.py', root / 'mv2updates.py')
+    testing = ' --testing' if target.startswith('chrome-testing-') else ''
+    defaults = '' if optimize else ' --no-optimize'
+    (root / 'Check-MV2-Updates.cmd').write_bytes(
+        (f'@echo off\r\npy -3 "%~dp0mv2updates.py" --channel {channel}{testing}{defaults} %*\r\n').encode('ascii')
+    )
+
+
+
 def refresh_mtree(root):
     if not (root / '.PKGINFO').is_file():
         raise BuildError('Arch package is missing .PKGINFO')
@@ -413,7 +451,11 @@ def pack(root, destination, arch=False):
 
 def builder_fingerprint():
     digest = hashlib.sha256()
-    for name in ('mv2build.py', 'mv2ctl.py', 'mv2profiles.py', 'mv2flow.py', 'mv2universal.py', 'mv2glibc.py', 'mv2mods.py', 'native/windows-defaults.json', 'native/linux-defaults.json'):
+    for name in ('mv2build.py', 'mv2ctl.py', 'mv2profiles.py', 'mv2flow.py', 'mv2universal.py',
+                 'mv2glibc.py', 'mv2mods.py', 'native/windows-defaults.json', 'native/linux-defaults.json',
+                 'mv2branding.py', 'native/arch-menu-animation.json', 'native/menu-animation-patterns.json',
+                 'mv2search.py', 'native/arch-menu-search.json', 'native/arch-menu-search-patterns.json',
+                 'mv2updates.py'):
         digest.update((HERE / name).read_bytes())
     return digest.hexdigest()
 
@@ -423,7 +465,8 @@ def build(release, args):
     filename = release.filename
     if modifications:
         tag = '-'.join(name for name, enabled in (('opt', modifications['optimize']),
-                      ('chrome-branding', modifications['chrome_branding'])) if enabled)
+                      ('chrome-branding', modifications['chrome_branding']),
+                       ('fix-search', modifications.get('fix_search'))) if enabled)
         suffix = '.pkg.tar.zst' if filename.endswith('.pkg.tar.zst') else '.tar.zst'
         filename = filename.removesuffix(suffix) + '-' + tag + suffix
     final = args.output / filename
@@ -457,6 +500,8 @@ def build(release, args):
             record = mv2mods.apply(binary, modifications, backup=False)
             identity['embedded_modifications'] = record
             log(f"MODIFIED {release.target}: {len(record['embedded_flags'])} embedded startup defaults")
+        if 'win64' in release.target:
+            add_windows_portable_tools(root, release.target, bool(modifications and modifications['optimize']))
         if release.kind == 'arch':
             refresh_mtree(root)
         fd, temporary = tempfile.mkstemp(prefix='.' + final.name + '.', suffix='.partial', dir=args.output)
@@ -503,7 +548,9 @@ def main(argv=None):
                         help='Opt-in Arch/DEB/RPM variant with private glibc, ld-linux, libgcc and libstdc++; excluded from default builds')
     parser.add_argument('--optimize', action=argparse.BooleanOptionalAction, default=True,
                         help='Embed startup defaults from flag.txt (enabled by default)')
-    parser.add_argument('--chrome-branding', action='store_true', help='Enable the existing app-menu animation on a verified branded binary')
+    parser.add_argument('--chrome-branding', action='store_true', help='Enable app-menu animation on verified layouts')
+    parser.add_argument('--fix-search', action='store_true', help='Fix app-menu search on supported Linux Views layouts')
+    parser.add_argument('--branding-resources', type=Path, help='Donor resources.pak with the verified menu animation')
     parser.add_argument('--flags-file', type=Path, default=HERE / 'flag.txt', help='Build-time startup defaults input')
     args = parser.parse_args(argv)
     if args.list:
@@ -518,10 +565,10 @@ def main(argv=None):
     if args.chromium_universal_glibc and 'chromium-universal-glibc' not in selected:
         selected.append('chromium-universal-glibc')
     args.modifications = None
-    if args.optimize or args.chrome_branding:
+    if args.optimize or args.chrome_branding or args.fix_search:
         import mv2mods
         try:
-            args.modifications = mv2mods.configuration(args.optimize, args.chrome_branding, args.flags_file)
+            args.modifications = mv2mods.configuration(args.optimize, args.chrome_branding, args.flags_file, args.branding_resources, args.fix_search)
         except (OSError, ValueError) as error:
             parser.error(str(error))
     if not args.dry_run:

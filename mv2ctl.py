@@ -135,6 +135,7 @@ if sys.platform == "win32":
     AUTO_PATHS = [
         os.path.join(os.environ.get("PROGRAMFILES", r"C:\\Program Files"), "Google", "Chrome", "Application", "chrome.exe"),
         os.path.join(os.environ.get("PROGRAMFILES(X86)", r"C:\\Program Files (x86)"), "Google", "Chrome", "Application", "chrome.exe"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "Application", "chrome.exe"),
         os.path.join(os.environ.get("LOCALAPPDATA", ""), "Chromium", "Application", "chrome.exe"),
     ]
 elif sys.platform == "darwin":
@@ -1283,6 +1284,50 @@ def find_bin(args):
     raise SystemExit("Binary not found. Specify its path explicitly.")
 
 
+def windows_file_version(path):
+    """Read the launcher's fixed VERSIONINFO without executing it."""
+    import ctypes
+    from ctypes import wintypes
+
+    api = ctypes.WinDLL("version", use_last_error=True)
+    api.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+    api.GetFileVersionInfoSizeW.restype = wintypes.DWORD
+    api.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+    api.GetFileVersionInfoW.restype = wintypes.BOOL
+    api.VerQueryValueW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR,
+                                  ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.UINT)]
+    api.VerQueryValueW.restype = wintypes.BOOL
+    size = api.GetFileVersionInfoSizeW(path, None)
+    if not size:
+        raise OSError("Cannot read the installed Chrome launcher version")
+    buffer = ctypes.create_string_buffer(size)
+    if not api.GetFileVersionInfoW(path, 0, size, buffer):
+        raise OSError("Cannot load the installed Chrome launcher version")
+    fixed, length = ctypes.c_void_p(), wintypes.UINT()
+    if not api.VerQueryValueW(buffer, "\\", ctypes.byref(fixed), ctypes.byref(length)) or length.value < 52:
+        raise OSError("The Chrome launcher has no fixed version information")
+    signature, _, high, low = struct.unpack('<IIII', ctypes.string_at(fixed, 16))
+    if signature != 0xFEEF04BD:
+        raise OSError("Invalid Chrome launcher version information")
+    return '.'.join(str(part) for part in (high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF))
+
+
+def patch_target(path):
+    """Use the DLL paired with the current launcher, including during updates."""
+    if sys.platform != "win32" or os.path.basename(path).lower() not in ("chrome.exe", "chromium.exe"):
+        return path
+    if not os.path.isfile(path):
+        raise OSError(f"Chrome launcher not found: {path}")
+    version = windows_file_version(path)
+    directory = os.path.dirname(path)
+    for candidate in (os.path.join(directory, version, "chrome.dll"),
+                      os.path.join(directory, "chrome.dll")):
+        if os.path.isfile(candidate) and windows_file_version(candidate) == version:
+            return os.path.realpath(candidate)
+    raise OSError(f"No chrome.dll matching launcher version {version} under {directory}")
+
+
+
 def check_size(path):
     if os.path.getsize(path) < 10_000_000:
         raise SystemExit(f"{path} is too small; this is a launcher, not a browser binary.")
@@ -1757,7 +1802,8 @@ def cmd_repair_profile(profile_dir, resources_path):
 def main():
     arguments = sys.argv[1:]
     options = arguments[:arguments.index("--")] if "--" in arguments else arguments
-    modifiers = {"--optimize", "--chrome-branding", "--flags-file"}
+    modifiers = {"--optimize", "--chrome-branding", "--flags-file",
+                 "--apply", "--branding-only", "--branding-resources", "--fix-search"}
     command = options[0] if options else ""
     if "--no-optimize" in options and command in ("apply", "test-apply"):
         if not any(option in modifiers for option in options):
@@ -1765,11 +1811,11 @@ def main():
             options.remove("--no-optimize")
             command = ""
     if (command in ("apply", "test-apply") or
-            any(option in modifiers or option.startswith("--flags-file=") for option in options)):
+            any(option.partition("=")[0] in modifiers for option in options)):
         import mv2mods
         try:
             mv2mods.cli(arguments, sys.modules[__name__])
-        except (mv2mods.ModificationError, OSError) as error:
+        except (ValueError, OSError) as error:
             raise SystemExit(str(error)) from error
         return
     if len(sys.argv) < 2 or sys.argv[1] not in ("analyze", "test-apply", "apply", "restore", "status", "repair-profile", "launch", "install-shortcut"):
@@ -1832,10 +1878,19 @@ def main():
         if len(binaries) > 1:
             raise SystemExit("Usage: mv2ctl.py test-apply [BIN] [--output TEST_COPY]")
         path = os.path.realpath(binaries[0]) if binaries else find_bin([])
+        try:
+            path = patch_target(path)
+        except OSError as error:
+            raise SystemExit(str(error)) from error
         cmd_test_apply(path, output)
         return
 
     path = find_bin(rest)
+    if cmd in ("analyze", "status", "apply", "restore"):
+        try:
+            path = patch_target(path)
+        except OSError as error:
+            raise SystemExit(str(error)) from error
     if cmd == "install-shortcut":
         cmd_install_shortcut(path)
     elif cmd == "analyze":

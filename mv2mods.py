@@ -31,10 +31,15 @@ def read_flags(path=None):
     return flags
 
 
-def configuration(optimize=False, chrome_branding=False, flags_file=None):
+def configuration(optimize=False, chrome_branding=False, flags_file=None, branding_resources=None, fix_search=False):
     flags = read_flags(flags_file) if optimize else []
-    return {'version': 1, 'optimize': bool(optimize), 'chrome_branding': bool(chrome_branding),
-            'flags': flags, 'precedence': 'explicit-command-line-wins'}
+    config = {'version': 1, 'optimize': bool(optimize), 'chrome_branding': bool(chrome_branding),
+              'flags': flags, 'precedence': 'explicit-command-line-wins'}
+    if branding_resources:
+        config['branding_resources'] = str(Path(branding_resources).resolve())
+    if fix_search:
+        config.update(fix_search=True, search_revision=7)
+    return config
 
 
 def info(data):
@@ -49,7 +54,7 @@ def info(data):
         record = json.loads(bytes(data[start:start + length]))
     except (ValueError, UnicodeDecodeError) as error:
         raise ModificationError('Invalid embedded modifications metadata') from error
-    if not isinstance(record, dict) or record.get('image_sha256') != hashlib.sha256(data[:start]).hexdigest():
+    if not isinstance(record, dict) or record.get('image_sha256') != hashlib.sha256(memoryview(data)[:start]).hexdigest():
         raise ModificationError('Embedded modifications integrity check failed')
     return record
 
@@ -123,33 +128,34 @@ def elf_defaults(data, flags):
                     'maximum_initial_pointer_block_bytes': 65536}
 
 
-def branding_flags(data, resources, flags):
+def branding_flags(data, resources, flags, *, arch=False):
     """Enable the existing animation on the verified branded Linux build."""
-    windows = (
-        (0xc858200, 0xc858258, 'ae1a28a7824b77fca8e033393a0edbf5f98d2579dbc6f89576923eb56d506f1e'),
-        (0xc8588a0, 0xc85893b, '90f3e9a9f277de4f2ecf69f75946b84df679981cac97df5636f8e646a36ee62a'),
-    )
-    if data[:6] != b'\x7fELF\x02\x01' or any(
-            hashlib.sha256(data[lo:hi]).hexdigest() != expected
-            for lo, hi, expected in windows):
-        raise ModificationError('No verified app-menu animation profile for this binary')
-    pack = resources.read_bytes()
-    if len(pack) < 12 or struct.unpack_from('<I', pack)[0] != 5:
-        raise ModificationError('Expected a version 5 resources.pak')
-    count = struct.unpack_from('<H', pack, 8)[0]
-    table_end = 12 + (count + 1) * 6
-    if table_end > len(pack):
-        raise ModificationError('Truncated resources.pak table')
-    for index in range(count):
-        rid, start = struct.unpack_from('<HI', pack, 12 + index * 6)
-        if rid == 11518:
-            end = struct.unpack_from('<I', pack, 20 + index * 6)[0]
-            if (table_end <= start < end <= len(pack) and
-                    hashlib.sha256(pack[start:end]).hexdigest() ==
-                    'eaadf83f395c46f09c09b51c9f3e7217188fabc39ba7841aecacb28ac6880bd6'):
-                break
-    else:
-        raise ModificationError('Matching app-menu Lottie resource is missing')
+    if not arch:
+        windows = (
+            (0xc858200, 0xc858258, 'ae1a28a7824b77fca8e033393a0edbf5f98d2579dbc6f89576923eb56d506f1e'),
+            (0xc8588a0, 0xc85893b, '90f3e9a9f277de4f2ecf69f75946b84df679981cac97df5636f8e646a36ee62a'),
+        )
+        if data[:6] != b'\x7fELF\x02\x01' or any(
+                hashlib.sha256(data[lo:hi]).hexdigest() != expected
+                for lo, hi, expected in windows):
+            raise ModificationError('No verified app-menu animation profile for this binary')
+        pack = resources.read_bytes()
+        if len(pack) < 12 or struct.unpack_from('<I', pack)[0] != 5:
+            raise ModificationError('Expected a version 5 resources.pak')
+        count = struct.unpack_from('<H', pack, 8)[0]
+        table_end = 12 + (count + 1) * 6
+        if table_end > len(pack):
+            raise ModificationError('Truncated resources.pak table')
+        for index in range(count):
+            rid, start = struct.unpack_from('<HI', pack, 12 + index * 6)
+            if rid == 11518:
+                end = struct.unpack_from('<I', pack, 20 + index * 6)[0]
+                if (table_end <= start < end <= len(pack) and
+                        hashlib.sha256(pack[start:end]).hexdigest() ==
+                        'eaadf83f395c46f09c09b51c9f3e7217188fabc39ba7841aecacb28ac6880bd6'):
+                    break
+        else:
+            raise ModificationError('Matching app-menu Lottie resource is missing')
 
     flags = list(flags)
     prefix = '--enable-features='
@@ -165,16 +171,49 @@ def branding_flags(data, resources, flags):
     return [*flags, prefix + 'ToolbarGlowUp']
 
 
-def plan(path, config, resources=None):
-    data = Path(path).read_bytes()
+def verified_base(path, record):
+    backup = path.with_name(path.name + '.mv2mods.orig')
+    if not backup.is_file():
+        raise ModificationError('Changing embedded options requires the matching .mv2mods.orig backup')
+    data = backup.read_bytes()
+    if hashlib.sha256(data).hexdigest() != record['source_sha256']:
+        raise ModificationError('Modifications backup does not match this binary')
+    return backup, data
+
+
+def plan(path, config, resources=None, *, backup_source=None):
+    path = Path(path)
+    data = path.read_bytes()
     previous = info(data)
     if previous:
         if previous.get('configuration') == config:
             return data, previous, False
-        raise ModificationError('Different defaults already embedded; restore the original before changing modes or flag.txt')
+        _, data = verified_base(backup_source or path, previous)
     flags = config['flags']
+    if config.get('fix_search'):
+        import mv2search
+        search_layout = mv2search.discover(data)
+        flags = list(flags)
+        prefix = '--enable-features='
+        required = ('AppMenuGlowUp', 'kChroMenuSearch')
+        for index in range(len(flags) - 1, -1, -1):
+            if flags[index] == '--enable-features' or flags[index].startswith(prefix):
+                enabled = flags[index].partition('=')[2].split(',')
+                names = {item.split(':', 1)[0].split('<', 1)[0] for item in enabled}
+                flags[index] = prefix + ','.join([*(item for item in enabled if item),
+                                                 *(name for name in required if name not in names)])
+                break
+        else:
+            flags.append(prefix + ','.join(required))
+    arch_branding = False
     if config['chrome_branding']:
-        flags = branding_flags(data, resources or Path(path).with_name('resources.pak'), flags)
+        import mv2branding as branding
+        resource_path = resources or path.with_name('resources.pak')
+        pack = resource_path.read_bytes()
+        arch_branding = branding.animation_profile(data, pack)
+        if arch_branding:
+            branding.arch_resources(pack, config.get('branding_resources'), arch_branding[1])
+        flags = branding_flags(data, resource_path, flags, arch=arch_branding)
     if not flags:
         return data, None, False
     try:
@@ -186,6 +225,16 @@ def plan(path, config, resources=None):
             raise ModificationError('No validated startup-defaults injector for this executable format')
     except (struct.error, OverflowError, StopIteration, UnicodeEncodeError) as error:
         raise ModificationError(f'Unsupported or malformed executable: {error}') from error
+    branding_close = None
+    if arch_branding:
+        branding.add_arch_hooks(modified, arch_branding)
+        branding_close = next(offset for name, offset, _, _ in arch_branding[2] if name == 'close')
+        details['arch_menu_animation'] = True
+        details['animation_profile'] = arch_branding[0]
+        details['animation_resource_id'] = arch_branding[1]
+    if config.get('fix_search'):
+        mv2search.apply_hooks(modified, search_layout, branding_close=branding_close)
+        details['search_patch'] = 'views-sysv-search'
     record = {'configuration': config, 'source_sha256': hashlib.sha256(data).hexdigest(),
               'image_sha256': hashlib.sha256(modified).hexdigest(), 'embedded_flags': flags, **details}
     encoded = json.dumps(record, sort_keys=True, separators=(',', ':')).encode()
@@ -193,9 +242,9 @@ def plan(path, config, resources=None):
     return modified, record, True
 
 
-def apply(path, config, backup=True, resources=None):
+def apply(path, config, backup=True, resources=None, *, backup_source=None):
     path = Path(path)
-    data, record, changed = plan(path, config, resources)
+    data, record, changed = plan(path, config, resources, backup_source=backup_source)
     if not changed:
         return record
     if backup:
@@ -219,6 +268,26 @@ def apply(path, config, backup=True, resources=None):
             elif (os.geteuid(), os.getegid()) != (original_stat.st_uid, original_stat.st_gid):
                 raise ModificationError('Cannot preserve browser file ownership without root')
         os.chmod(temporary, original_stat.st_mode & 0o7777)
+        if record.get('arch_menu_animation'):
+            import mv2branding as branding
+            resource_path = path.with_name('resources.pak')
+            if resources and Path(resources) != resource_path and resource_path.exists():
+                raise ModificationError('Use an empty output directory for the Arch branding test copy')
+            source_pack = Path(resources or resource_path).read_bytes()
+            updated_pack = branding.arch_resources(source_pack, config.get('branding_resources'),
+                                                  record['animation_resource_id'])
+            # Publish the additive resource first so no executable can refer to a missing asset.
+            if updated_pack != source_pack or not resource_path.exists():
+                fd, resource_tmp = tempfile.mkstemp(prefix='.resources-', dir=resource_path.parent)
+                try:
+                    with os.fdopen(fd, 'wb') as stream:
+                        stream.write(updated_pack)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.chmod(resource_tmp, 0o644)
+                    os.replace(resource_tmp, resource_path)
+                finally:
+                    Path(resource_tmp).unlink(missing_ok=True)
         os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
@@ -381,8 +450,12 @@ def cli(argv, backend):
     parser = argparse.ArgumentParser(description='Apply MV2 patches with optional embedded startup defaults and app-menu branding')
     parser.add_argument('--optimize', action=argparse.BooleanOptionalAction, default=None,
                         help='Embed startup defaults from flag.txt (default for apply and test-apply)')
-    parser.add_argument('--chrome-branding', action='store_true', help='Enable the existing app-menu animation on a verified branded binary')
+    parser.add_argument('--chrome-branding', action='store_true', help='Enable app-menu animation on verified layouts')
+    parser.add_argument('--branding-resources', type=Path, help='Donor resources.pak with the verified menu animation')
     parser.add_argument('--flags-file', type=Path, default=HERE / 'flag.txt')
+    parser.add_argument('--fix-search', action='store_true', help='Fix app-menu search on supported Linux Views layouts')
+    parser.add_argument('--apply', action='store_true', help='Alias for the apply command')
+    parser.add_argument('--branding-only', action='store_true', help='Apply branding and requested defaults independently of MV2')
     parser.add_argument('--output', type=Path)
     parser.add_argument('-y', '--yes', action='store_true')
     parser.add_argument('items', nargs='*')
@@ -390,9 +463,15 @@ def cli(argv, backend):
     commands = {'apply', 'test-apply', 'analyze', 'status', 'restore'}
     items = list(args.items)
     command = items.pop(0) if items and items[0] in commands else 'apply'
+    if args.apply and command != 'apply':
+        parser.error('--apply cannot be combined with another command')
+    if args.branding_only:
+        if command != 'apply':
+            parser.error('--branding-only requires apply')
+        args.chrome_branding = True
     if len(items) > 1:
         parser.error('Expected at most one binary path')
-    path = Path(backend.find_bin(items))
+    path = Path(backend.patch_target(backend.find_bin(items)))
     if command == 'restore':
         if args.output:
             parser.error('--output is only valid for test-apply')
@@ -400,8 +479,9 @@ def cli(argv, backend):
         if not backup.is_file():
             parser.error(f'Modifications backup not found: {backup}')
         current = info(path.read_bytes())
-        if not current or hashlib.sha256(backup.read_bytes()).hexdigest() != current['source_sha256']:
-            raise ModificationError('Modifications backup does not match this binary')
+        if not current:
+            raise ModificationError('No embedded modifications to restore')
+        verified_base(path, current)
         backend.ensure_chromium_stopped(str(path))
         # Atomic replacement uses the same installation helper as the MV2 patcher.
         fd, temporary = tempfile.mkstemp(prefix='.' + path.name + '.restore-', dir=path.parent)
@@ -414,8 +494,8 @@ def cli(argv, backend):
         print('Restored pre-modification binary from', backup)
         return
     optimize = args.optimize if args.optimize is not None else command in ('apply', 'test-apply')
-    config = configuration(optimize, args.chrome_branding, args.flags_file)
-    if not optimize and not args.chrome_branding and command in ('apply', 'test-apply'):
+    config = configuration(optimize, args.chrome_branding, args.flags_file, args.branding_resources, args.fix_search)
+    if not optimize and not args.chrome_branding and not args.fix_search and command in ('apply', 'test-apply'):
         if command == 'test-apply':
             backend.cmd_test_apply(str(path), str(args.output) if args.output else None)
         else:
@@ -430,13 +510,18 @@ def cli(argv, backend):
         if args.output:
             output = args.output.resolve()
         else:
+            if record and record.get('arch_menu_animation'):
+                parser.error('Arch branding test-apply requires --output in a separate directory')
             fd, temporary = tempfile.mkstemp(prefix=path.name + '.mods-test-')
             os.close(fd)
             os.unlink(temporary)
             output = Path(temporary)
+        if record and record.get('arch_menu_animation') and output.parent == path.parent:
+            parser.error('Arch branding requires a separate directory for its test resources.pak')
         backend.cmd_test_apply(str(path), str(output))
         try:
-            apply(output, config, backup=False, resources=path.with_name('resources.pak'))
+            apply(output, config, backup=False, resources=path.with_name('resources.pak'),
+                  backup_source=path)
         except BaseException:
             output.unlink(missing_ok=True)
             raise
@@ -448,13 +533,20 @@ def cli(argv, backend):
     if not changed:
         print('Requested modifications already embedded; nothing changed.')
         return
-    if not args.yes and input('Apply MV2 patch and requested binary modifications? [y/N] ').strip().lower() != 'y':
-        raise ModificationError('Cancelled; nothing was written')
-    _, status, _ = backend.analyze(str(path), verbose=False, with_discovery=False)
-    if status == 'fail':
-        raise ModificationError('MV2 structure mismatch; nothing was written')
-    if status != 'patched':
-        backend.cmd_apply(str(path), True)
+    action = 'Apply branding and requested defaults' if args.branding_only else 'Apply MV2 and requested binary modifications'
+    if not args.yes:
+        try:
+            answer = input(f'{action}? [y/N] ').strip().lower()
+        except EOFError:
+            answer = ''
+        if answer != 'y':
+            raise ModificationError('Cancelled; nothing was written')
+    if not args.branding_only:
+        _, status, _ = backend.analyze(str(path), verbose=False, with_discovery=False)
+        if status == 'fail':
+            raise ModificationError('MV2 structure mismatch; nothing was written')
+        if status != 'patched':
+            backend.cmd_apply(str(path), True)
     record = apply(path, config)
     print('Embedded startup defaults:', len(record['embedded_flags']))
     print('Backup:', str(path) + '.mv2mods.orig')
