@@ -69,6 +69,7 @@ class BuilderTests(unittest.TestCase):
         source.mkdir()
         for path in builder.HERE.glob('*.py'):
             shutil.copy2(path, source / path.name)
+        shutil.copytree(builder.HERE / 'native', source / 'native')
         with patch.object(builder, 'HERE', source):
             before = builder.builder_fingerprint()
             flow = source / 'mv2flow.py'

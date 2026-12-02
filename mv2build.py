@@ -363,7 +363,7 @@ def unpack(release, source, destination, work):
 def patch(binary, logfile):
     # Use the existing copy-and-self-check workflow, avoiding backups in output packages.
     replacement = binary.with_name(binary.name + '.mv2build')
-    argv = [sys.executable, str(HERE / 'mv2ctl.py'), 'test-apply', str(binary), '--output', str(replacement)]
+    argv = [sys.executable, str(HERE / 'mv2ctl.py'), 'test-apply', '--no-optimize', str(binary), '--output', str(replacement)]
     with open(logfile, 'w') as out:
         result = subprocess.run(argv, stdout=out, stderr=subprocess.STDOUT)
     if result.returncode or not replacement.is_file():
@@ -413,15 +413,24 @@ def pack(root, destination, arch=False):
 
 def builder_fingerprint():
     digest = hashlib.sha256()
-    for name in ('mv2build.py', 'mv2ctl.py', 'mv2profiles.py', 'mv2flow.py', 'mv2universal.py', 'mv2glibc.py'):
+    for name in ('mv2build.py', 'mv2ctl.py', 'mv2profiles.py', 'mv2flow.py', 'mv2universal.py', 'mv2glibc.py', 'mv2mods.py', 'native/windows-defaults.json', 'native/linux-defaults.json'):
         digest.update((HERE / name).read_bytes())
     return digest.hexdigest()
 
 
 def build(release, args):
-    final = args.output / release.filename
+    modifications = getattr(args, 'modifications', None)
+    filename = release.filename
+    if modifications:
+        tag = '-'.join(name for name, enabled in (('opt', modifications['optimize']),
+                      ('chrome-branding', modifications['chrome_branding'])) if enabled)
+        suffix = '.pkg.tar.zst' if filename.endswith('.pkg.tar.zst') else '.tar.zst'
+        filename = filename.removesuffix(suffix) + '-' + tag + suffix
+    final = args.output / filename
     manifest_path = final.with_name(final.name + '.json')
     identity = {'release': dataclasses.asdict(release), 'builder_sha256': builder_fingerprint()}
+    if modifications:
+        identity['modifications'] = modifications
     if not args.force and final.is_file() and manifest_path.is_file():
         try:
             saved = json.loads(manifest_path.read_text())
@@ -440,7 +449,14 @@ def build(release, args):
         if release.checksum and source_hash.lower() != release.checksum.lower():
             raise BuildError('Upstream SHA256 mismatch')
         root, binary = unpack(release, source, work / 'unpacked', work)
+        if modifications:
+            import mv2mods
+            mv2mods.plan(binary, modifications)  # Refuse unsupported combinations before MV2 writes.
         patch(binary, args.output / 'logs' / f'{release.target}-{release.version}.log')
+        if modifications:
+            record = mv2mods.apply(binary, modifications, backup=False)
+            identity['embedded_modifications'] = record
+            log(f"MODIFIED {release.target}: {len(record['embedded_flags'])} embedded startup defaults")
         if release.kind == 'arch':
             refresh_mtree(root)
         fd, temporary = tempfile.mkstemp(prefix='.' + final.name + '.', suffix='.partial', dir=args.output)
@@ -485,6 +501,10 @@ def main(argv=None):
                         help='Build Arch, DEB and RPM packages from the latest Debian 12 Chromium; alone selects only this target')
     parser.add_argument('--chromium-universal-glibc', action='store_true',
                         help='Opt-in Arch/DEB/RPM variant with private glibc, ld-linux, libgcc and libstdc++; excluded from default builds')
+    parser.add_argument('--optimize', action=argparse.BooleanOptionalAction, default=True,
+                        help='Embed startup defaults from flag.txt (enabled by default)')
+    parser.add_argument('--chrome-branding', action='store_true', help='Enable the existing app-menu animation on a verified branded binary')
+    parser.add_argument('--flags-file', type=Path, default=HERE / 'flag.txt', help='Build-time startup defaults input')
     args = parser.parse_args(argv)
     if args.list:
         print('\n'.join(TARGETS))
@@ -497,6 +517,13 @@ def main(argv=None):
         selected.append('chromium-universal')
     if args.chromium_universal_glibc and 'chromium-universal-glibc' not in selected:
         selected.append('chromium-universal-glibc')
+    args.modifications = None
+    if args.optimize or args.chrome_branding:
+        import mv2mods
+        try:
+            args.modifications = mv2mods.configuration(args.optimize, args.chrome_branding, args.flags_file)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     if not args.dry_run:
         needed = ['tar', 'zstd']
         if any(t in selected for t in ('chromium-arch', 'chromium-universal', 'chromium-universal-glibc')) or any(t.startswith('chrome-win64-') for t in selected):

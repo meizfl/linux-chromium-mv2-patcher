@@ -1755,6 +1755,23 @@ def cmd_repair_profile(profile_dir, resources_path):
 
 
 def main():
+    arguments = sys.argv[1:]
+    options = arguments[:arguments.index("--")] if "--" in arguments else arguments
+    modifiers = {"--optimize", "--chrome-branding", "--flags-file"}
+    command = options[0] if options else ""
+    if "--no-optimize" in options and command in ("apply", "test-apply"):
+        if not any(option in modifiers for option in options):
+            sys.argv.remove("--no-optimize")
+            options.remove("--no-optimize")
+            command = ""
+    if (command in ("apply", "test-apply") or
+            any(option in modifiers or option.startswith("--flags-file=") for option in options)):
+        import mv2mods
+        try:
+            mv2mods.cli(arguments, sys.modules[__name__])
+        except (mv2mods.ModificationError, OSError) as error:
+            raise SystemExit(str(error)) from error
+        return
     if len(sys.argv) < 2 or sys.argv[1] not in ("analyze", "test-apply", "apply", "restore", "status", "repair-profile", "launch", "install-shortcut"):
         print(__doc__)
         raise SystemExit(1)

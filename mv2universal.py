@@ -423,6 +423,9 @@ depend = xdg-utils
 def build(release, args):
     name = release.get('name', NAME)
     identity = {'release': release, 'builder_sha256': b.builder_fingerprint()}
+    modifications = getattr(args, 'modifications', None)
+    if modifications:
+        identity['modifications'] = modifications
     names = filenames(release)
     marker = args.output / (name + '.json')
     if not args.force and marker.is_file():
@@ -445,6 +448,9 @@ def build(release, args):
         b.patch(binary, args.output / 'logs' / f"{name}-{release['upstream']}.log")
         if release.get('runtime'):
             mv2glibc.finalize_payload(root, binary, release)
+        if modifications:
+            import mv2mods
+            identity['embedded_modifications'] = mv2mods.apply(binary, modifications, backup=False)
         binary_hash = b.sha256(binary)
         for index, (packer, name) in enumerate(zip((make_arch, make_deb, make_rpm), names)):
             b.log(f'PACK {name}')
