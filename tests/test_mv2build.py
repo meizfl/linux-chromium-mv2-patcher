@@ -58,6 +58,8 @@ class BuilderTests(unittest.TestCase):
         self.assertIn('chrome-win64-canary', builder.DEFAULT_TARGETS)
         with patch.object(builder, 'fetch', return_value=data) as fetch:
             release = builder.resolve('chrome-win64-canary')
+        self.assertIn(b'<os platform="win" version="10.0.26100" arch="x64"/>',
+                      fetch.call_args.args[1])
         self.assertIn(b'appid="{4EA16AC7-FD5A-47C3-875B-DBF4A2008C20}"', fetch.call_args.args[1])
         self.assertIn(b'ap="x64-canary"', fetch.call_args.args[1])
         self.assertEqual(release.kind, 'exe')

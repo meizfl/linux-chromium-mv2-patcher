@@ -1,0 +1,48 @@
+.intel_syntax noprefix
+.text
+.global capture, clear, close_menu, route
+capture:
+.byte 0x4c,0x89,0x35
+.long 0x11220001
+.byte 0x48,0x8d,0x05
+.long 0x11220002
+.byte 0xe9
+.long 0x11220003
+clear:
+.byte 0x48,0x3b,0x3d
+.long 0x11220004
+jne 1f
+.byte 0x48,0xc7,0x05
+.long 0x11220005
+.long 0
+1:
+push rbp
+mov rbp,rsp
+push r14
+.byte 0xe9
+.long 0x11220006
+close_menu:
+.byte 0x48,0xc7,0x05
+.long 0x11220007
+.long 0
+add rdi,0x7c8
+mov esi,9
+xor edx,edx
+.byte 0xe9
+.long 0x11220008
+route:
+cmp esi,32
+jb 2f
+cmp esi,126
+ja 2f
+.byte 0x48,0x8b,0x05
+.long 0x11220009
+test rax,rax
+je 2f
+mov rdi,rax
+mov rsi,rbx
+.byte 0xe9
+.long 0x1122000a
+2:
+.byte 0xe9
+.long 0x1122000b
