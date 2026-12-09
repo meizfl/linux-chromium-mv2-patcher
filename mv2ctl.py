@@ -720,7 +720,7 @@ def find_sites(mm, segs, resource_ids=None):
             st = n - S_LEAD
             if st < s.off:
                 continue
-            window = bytes(mm[st:st + 120])
+            window = bytes(mm[st:min(st + 120, end)])
             m = RS.match(window)
             if not m:
                 continue
@@ -732,6 +732,9 @@ def find_sites(mm, segs, resource_ids=None):
             if any(site.kind == "A" and site.jpos == jpos for site in sites):
                 continue
             d = decode_jump(mm, jpos)
+            if not d or not st + m.end() <= d[0] < end:
+                rejects.append(("S", st, "startup bypass does not reach a forward executable continuation"))
+                continue
             cur = bytes(mm[jpos:jpos + 2])
             state = "original" if cur == b"\x0f\x84" else "patched" if cur == b"\x90\xe9" else "unknown"
             sites.append(Site("S", st, st + m.end(), jpos, b"\x0f\x84", b"\x90\xe9", state,

@@ -78,7 +78,11 @@ def animation_profile(data, pack):
             if not verifies('player', player):
                 continue
             calls = [(0x22334455, vaddr_of(segments, player))]
-            if family == 'arch':
+            if family in ('arch', 'arch-token'):
+                # The untagged allocation stub cannot replay a caller that
+                # passes an allocation token in the second argument.
+                if family == 'arch' and data[caller - 10:caller - 8] == b'\x48\xbe':
+                    continue
                 alloc = resolve(caller, 'caller', 0)
                 cleanup = caller + len(specs['caller']['bytes'].split())
                 if not verifies('alloc', alloc) or not verifies('cleanup', cleanup):
@@ -87,6 +91,18 @@ def animation_profile(data, pack):
                 if not verifies('free', free):
                     continue
                 calls += [(0x11223344, vaddr_of(segments, alloc)), (0x33445566, vaddr_of(segments, free))]
+                if family == 'arch-token':
+                    receiver_size = len(specs['receiver']['bytes'].split())
+                    receiver = caller - receiver_size
+                    if not (0 < verified_open[0][0] - receiver < 0x2000 and
+                            verifies('receiver', receiver)):
+                        continue
+                    slot_at = specs['receiver']['slot_at']
+                    slot = struct.unpack_from('<I', data, receiver + slot_at)[0]
+                    if not 0 < slot < 0x1000 or slot % 8:
+                        continue
+                    token = struct.unpack_from('<Q', data, caller - 8)[0]
+                    calls += [(0x12345678, slot), (0x123456789abcdef0, token)]
             else:
                 reload_id = struct.unpack_from('<I', data, caller + specs['caller']['resource_at'])[0]
                 reload = resource(pack, reload_id)
@@ -179,7 +195,7 @@ def arch_resources(pack, donor, resource_id):
 def add_arch_hooks(image, profile):
     family, resource_id, hooks, calls = profile
     templates = json.loads((Path(__file__).parent / 'native/arch-menu-animation.json').read_text())
-    template_id = {'arch': 15615, 'brave': 13614, 'helium': 13614, 'snapshot': 11518}[family]
+    template_id = {'arch': 15615, 'brave': 13614, 'helium': 13614, 'snapshot': 11518, 'arch-token': 15615}[family]
     if family != 'arch':
         templates = templates[family]
     phoff = struct.unpack_from('<Q', image, 32)[0]
@@ -194,6 +210,11 @@ def add_arch_hooks(image, profile):
         struct.pack_into('<I', stub, stub.index(immediate), resource_id)
         target = address + len(image) - offset
         for marker, destination in (*calls, (0x44556677, continuation)):
+            if marker in (0x12345678, 0x123456789abcdef0):
+                size = 4 if marker == 0x12345678 else 8
+                i = stub.index(marker.to_bytes(size, 'little'))
+                stub[i:i + size] = destination.to_bytes(size, 'little')
+                continue
             i = stub.index(struct.pack('<I', marker))
             struct.pack_into('<i', stub, i, destination - target - i - 4)
         image += stub

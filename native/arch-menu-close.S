@@ -14,9 +14,16 @@ test r13,r13
 jz done
 mov rax,[rdi]
 mov esi,[rdi+0x3b4]
+.ifdef ALLOC_TOKEN
+call [rax+0x12345678]
+.else
 call [rax+0x4f8]
+.endif
 mov r14d,eax
 mov edi,24
+.ifdef ALLOC_TOKEN
+movabs rsi,0x123456789abcdef0
+.endif
 .byte 0xe8
 .long 0x11223344
 mov [rsp],rax

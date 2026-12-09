@@ -65,10 +65,10 @@ Chrome Canary 160.0.8192.0. Windows execution has not been verified.
 ## Separate Chrome menu animation mode
 
 Both commands accept `--chrome-branding` and `--optimize` together. The
-branding option currently recognizes Google Chrome Canary 160.0.8192.0 for
-Linux, verifies its menu handlers and Lottie resource, and embeds
-`ToolbarGlowUp` in the enabled feature defaults. Other binaries fail
-preflight before modification.
+branding option can enable the native animation in the verified Linux Google
+Chrome Canary layout or transplant the animation into supported Linux x86-64
+Chromium layouts. It embeds `ToolbarGlowUp` in the enabled feature defaults.
+Unrecognized layouts fail preflight before modification.
 
 The requested `BrowserAppMenuButton::ButtonPressed` animation and its
 `OnMenuClosed` counterpart are guarded by `GOOGLE_CHROME_BRANDING` in the exact
@@ -93,11 +93,15 @@ python3 mv2ctl.py --optimize --chrome-branding /path/to/chrome
 python3 mv2build.py --target chrome-linux-canary --optimize --chrome-branding
 ```
 
-### Arch Chromium 158.0.8127.107-1 x86-64
+### Arch Chromium x86-64
 
 The Arch profile validates the binary and the resource pack, adds the two menu
 animation calls, and installs the Lottie data under an unused resource ID.
-Supply the donor pack from Google Chrome Canary 160.0.8192.0.
+The profiles cover the layouts observed in 158.0.8127.107-1 and
+159.0.8154.58-1. For the tokenized allocator layout in 159, the patch
+reads the allocation token and the color getter slot from the target
+menu button’s own animation call sequence. Supply a donor pack containing
+the verified menu animation resource.
 
 ```sh
 python3 mv2ctl.py apply /path/to/chromium --chrome-branding \
