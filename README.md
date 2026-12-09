@@ -435,3 +435,15 @@ sandbox modes and MV2 verification. Regression fixtures reproduce old-host NSS
 symbol-version failures, the libgcrypt/libgpg-error missing-symbol failure and
 HarfBuzz/FreeType `FT_Get_Transform` failure. Real package and GPU smoke checks use
 a temporary mount namespace and do not install packages on the build host.
+
+
+### Wayland Vulkan in Chromium 161
+
+For Linux x86-64 Chromium 161 starting at 161.0.8209.0, the builder restores
+Vulkan compositing support in the verified Wayland platform initializer.
+It validates the initializer and its relative references, and refuses unrecognized
+or ambiguous layouts. Vulkan must still be requested by the browser's
+features (the default `--optimize` configuration already enables it).
+Chromium made this platform property false to prevent transparent windows on
+some graphics stacks. The restored path was tested on Radeon RX 5600 XT with
+RADV.

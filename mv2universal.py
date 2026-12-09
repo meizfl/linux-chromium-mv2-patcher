@@ -446,6 +446,9 @@ def build(release, args):
         else:
             root, binary = prepare_payload(release, work)
         b.patch(binary, args.output / 'logs' / f"{name}-{release['upstream']}.log")
+        status = b.patch_wayland_vulkan(binary, release['upstream'])
+        if status:
+            identity['wayland_vulkan'] = status
         if release.get('runtime'):
             mv2glibc.finalize_payload(root, binary, release)
         if modifications:

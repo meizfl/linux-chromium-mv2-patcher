@@ -449,13 +449,23 @@ def pack(root, destination, arch=False):
         verify_arch_package(destination)
 
 
+def patch_wayland_vulkan(binary, version):
+    import mv2wayland
+
+    if not mv2wayland.eligible(version):
+        return None
+    status = mv2wayland.apply(binary)
+    log(f'WAYLAND VULKAN {version}: {status}')
+    return status
+
+
 def builder_fingerprint():
     digest = hashlib.sha256()
     for name in ('mv2build.py', 'mv2ctl.py', 'mv2profiles.py', 'mv2flow.py', 'mv2universal.py',
                  'mv2glibc.py', 'mv2mods.py', 'native/windows-defaults.json', 'native/linux-defaults.json',
                  'mv2branding.py', 'native/arch-menu-animation.json', 'native/menu-animation-patterns.json',
                  'mv2search.py', 'native/arch-menu-search.json', 'native/arch-menu-search-patterns.json',
-                 'mv2updates.py'):
+                 'mv2updates.py', 'mv2wayland.py'):
         digest.update((HERE / name).read_bytes())
     return digest.hexdigest()
 
@@ -496,6 +506,10 @@ def build(release, args):
             import mv2mods
             mv2mods.plan(binary, modifications)  # Refuse unsupported combinations before MV2 writes.
         patch(binary, args.output / 'logs' / f'{release.target}-{release.version}.log')
+        if 'win64' not in release.target:
+            status = patch_wayland_vulkan(binary, release.version)
+            if status:
+                identity['wayland_vulkan'] = status
         if modifications:
             record = mv2mods.apply(binary, modifications, backup=False)
             identity['embedded_modifications'] = record
