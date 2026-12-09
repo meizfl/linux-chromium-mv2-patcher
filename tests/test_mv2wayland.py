@@ -56,9 +56,9 @@ def elf_fixture(address, positions, supports_field=0x0d, snapshot=False):
 
 class WaylandVulkanTests(unittest.TestCase):
     def test_version_gate(self):
-        for version in ('161.0.8209.0', '161.0.8211.1', '161.0.8211.1-2'):
+        for version in ('161.0.8209.0', '161.0.8211.1', '161.0.8211.1-2', '162.0.8211.0'):
             self.assertTrue(mv2wayland.eligible(version))
-        for version in ('160.0.8209.0', '161.0.8208.99', '162.0.8211.0', 'r123'):
+        for version in ('160.0.8209.0', '161.0.8208.99', 'r123'):
             self.assertFalse(mv2wayland.eligible(version))
 
     def test_relocated_patch_is_idempotent(self):
@@ -77,6 +77,19 @@ class WaylandVulkanTests(unittest.TestCase):
         self.assertEqual(mv2wayland.locate(image), 852)
         with self.assertRaisesRegex(ValueError, 'found 0'):
             mv2wayland.locate(elf_fixture(0x90000, (800,), supports_field=0x0e, snapshot=True))
+
+    def test_accepts_reordered_fields(self):
+        start = 800
+        image = elf_fixture(0x90000, (start,))
+        struct.pack_into('<i', image, start + 26, 0x3000 + 0x0f - start - 30)
+        struct.pack_into('<i', image, start + 32, 0x3000 - start - 36)
+        self.assertEqual(mv2wayland.locate(image), 852)
+
+    def test_rejects_wrong_control_flow(self):
+        image = elf_fixture(0x90000, (800,), snapshot=True)
+        image[812] += 1
+        with self.assertRaisesRegex(ValueError, 'found 0'):
+            mv2wayland.locate(image)
 
     def test_rejects_wrong_field_and_ambiguous_initializer(self):
         with self.assertRaisesRegex(ValueError, 'found 0'):
