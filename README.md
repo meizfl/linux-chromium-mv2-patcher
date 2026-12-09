@@ -435,3 +435,24 @@ sandbox modes and MV2 verification. Regression fixtures reproduce old-host NSS
 symbol-version failures, the libgcrypt/libgpg-error missing-symbol failure and
 HarfBuzz/FreeType `FT_Get_Transform` failure. Real package and GPU smoke checks use
 a temporary mount namespace and do not install packages on the build host.
+
+
+### uBlock Origin policy in daily builds
+
+GitHub Actions includes `--with-ublock` by default. A manual run can clear
+the `with_ublock` checkbox. Local builds opt in with
+`python3 mv2build.py --with-ublock`.
+
+Installed Arch and Universal packages ship a managed policy in
+`/etc/chromium/policies/managed/`. It targets the official uBlock Origin ID
+and uses the publisher's update feed. This policy applies to Chromium
+system-wide. Administrators with an existing `ExtensionSettings` policy
+should merge the uBlock entry into their configuration.
+
+Portable Linux archives include a policy JSON for an administrator to deploy.
+Windows archives include `ublock-origin-extension-settings.json`, the value
+for Chrome's `ExtensionSettings` policy. On Windows, off-store force-install
+requires a Chrome configuration that supports it, such as a domain-managed
+machine. The archives do not apply machine policies when opened or launched.
+The Chromium Snapshot launcher offers the bundled extension for unmanaged
+launches. Updates through the publisher's feed require the managed policy.

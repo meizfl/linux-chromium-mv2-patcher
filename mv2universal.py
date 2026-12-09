@@ -354,6 +354,10 @@ def make_rpm(root, output, release, work):
     (top / 'tmp').mkdir()
     # Disable stripping, debug splitting, shebang rewriting, and host-derived
     # dependencies: these would alter the verified binary/private library payload.
+    policy_file = ''
+    if release.get('bundled_ublock'):
+        from mv2ublock import POLICY_DIRECTORY
+        policy_file = f'%config(noreplace) /{POLICY_DIRECTORY}/90-mv2-ublock-origin-{name}.json\n'
     spec = f'''Name: {name}
 Version: {release['upstream']}
 Release: {release['revision']}
@@ -378,7 +382,7 @@ cp -a {shlex.quote(str(root))}/. "%{{buildroot}}/"
 /usr/share/icons/hicolor/*/apps/{name}.png
 /usr/share/licenses/{name}
 /usr/share/doc/{name}
-'''
+{policy_file}'''
     specfile = work / (name + '.spec')
     specfile.write_text(spec)
     b.run(['rpmbuild', '-bb', '--nodeps', '--target', 'x86_64', '--define', f'_topdir {top}',
@@ -421,13 +425,18 @@ depend = xdg-utils
 
 
 def build(release, args):
+    with_ublock = getattr(args, 'with_ublock', False)
+    if with_ublock:
+        import mv2ublock
+        release = dict(release, bundled_ublock=mv2ublock.RELEASE,
+                       revision=release['revision'] + '.ublock' + mv2ublock.VERSION)
     name = release.get('name', NAME)
     identity = {'release': release, 'builder_sha256': b.builder_fingerprint()}
     modifications = getattr(args, 'modifications', None)
     if modifications:
         identity['modifications'] = modifications
     names = filenames(release)
-    marker = args.output / (name + '.json')
+    marker = args.output / (name + ('-ublock' if with_ublock else '') + '.json')
     if not args.force and marker.is_file():
         try:
             saved = json.loads(marker.read_text())
@@ -451,6 +460,9 @@ def build(release, args):
         if modifications:
             import mv2mods
             identity['embedded_modifications'] = mv2mods.apply(binary, modifications, backup=False)
+        if release.get('bundled_ublock'):
+            mv2ublock.install(mv2ublock.download(), binary.parent)
+            mv2ublock.write_policy(root / mv2ublock.POLICY_DIRECTORY / f'90-mv2-ublock-origin-{name}.json')
         binary_hash = b.sha256(binary)
         for index, (packer, name) in enumerate(zip((make_arch, make_deb, make_rpm), names)):
             b.log(f'PACK {name}')

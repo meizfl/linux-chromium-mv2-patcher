@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '45 1 * * *'
   workflow_dispatch:
+    inputs:
+      with_ublock:
+        description: Include the uBlock Origin managed policy
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -43,9 +48,15 @@ jobs:
       - name: Build and verify all default targets
         id: build
         continue-on-error: true
+        env:
+          WITH_UBLOCK: ${{ github.event_name != 'workflow_dispatch' || inputs.with_ublock }}
         run: |
           mkdir -p "$RUNNER_TEMP/mv2-release"
-          python mv2build.py --output "$RUNNER_TEMP/mv2-release" 2>&1 | tee "$RUNNER_TEMP/mv2-release/build.log"
+          build_args=()
+          if [[ "$WITH_UBLOCK" == true ]]; then
+            build_args+=(--with-ublock)
+          fi
+          python mv2build.py "${build_args[@]}" --output "$RUNNER_TEMP/mv2-release" 2>&1 | tee "$RUNNER_TEMP/mv2-release/build.log"
 
       - name: Preserve build diagnostics
         if: always()
