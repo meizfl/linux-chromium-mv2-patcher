@@ -35,7 +35,7 @@ CHANNELS = ('stable', 'beta', 'dev', 'canary')
 TARGETS = (tuple(f'chrome-linux-{c}' for c in CHANNELS)
            + tuple(f'chrome-win64-{c}' for c in CHANNELS)
            + tuple(f'chrome-testing-{p}-{c}' for p in ('linux', 'win64') for c in CHANNELS)
-           + ('chromium-arch', 'chromium-arch-ublock', 'chromium-snapshot-linux'))
+           + ('chromium-arch', 'chromium-snapshot-linux'))
 DEFAULT_TARGETS = TARGETS
 TARGETS += ('chromium-universal', 'chromium-universal-glibc')
 GOOGLE_DEB = 'https://dl.google.com/linux/chrome/deb/'
@@ -124,10 +124,6 @@ class Release:
 
 
 def resolve(target):
-    if target == 'chromium-arch-ublock':
-        base = resolve('chromium-arch')
-        return dataclasses.replace(base, target=target,
-                                   filename=base.filename.replace('chromium-', 'chromium-arch-ublock-', 1))
     if target.startswith('chrome-linux-'):
         channel = target.removeprefix('chrome-linux-')
         package = 'google-chrome-' + ('unstable' if channel == 'dev' else channel)
@@ -459,37 +455,25 @@ def builder_fingerprint():
                  'mv2glibc.py', 'mv2mods.py', 'native/windows-defaults.json', 'native/linux-defaults.json',
                  'mv2branding.py', 'native/arch-menu-animation.json', 'native/menu-animation-patterns.json',
                  'mv2search.py', 'native/arch-menu-search.json', 'native/arch-menu-search-patterns.json',
-                 'mv2updates.py', 'mv2ublock.py'):
+                 'mv2updates.py'):
         digest.update((HERE / name).read_bytes())
     return digest.hexdigest()
 
 
 def build(release, args):
     modifications = getattr(args, 'modifications', None)
-    with_ublock = release.target == 'chromium-arch-ublock' or getattr(args, 'with_ublock', False)
     filename = release.filename
-    tags = []
     if modifications:
-        tags.extend(name for name, enabled in (
-            ('opt', modifications['optimize']),
-            ('chrome-branding', modifications['chrome_branding']),
-            ('fix-search', modifications.get('fix_search')),
-        ) if enabled)
-    if with_ublock:
-        import mv2ublock
-        # Chrome update tools locate releases by their established filenames.
-        if release.target.startswith('chromium-') and release.target != 'chromium-arch-ublock':
-            tags.append('ublock-' + mv2ublock.VERSION)
-    if tags:
+        tag = '-'.join(name for name, enabled in (('opt', modifications['optimize']),
+                      ('chrome-branding', modifications['chrome_branding']),
+                       ('fix-search', modifications.get('fix_search'))) if enabled)
         suffix = '.pkg.tar.zst' if filename.endswith('.pkg.tar.zst') else '.tar.zst'
-        filename = filename.removesuffix(suffix) + '-' + '-'.join(tags) + suffix
+        filename = filename.removesuffix(suffix) + '-' + tag + suffix
     final = args.output / filename
     manifest_path = final.with_name(final.name + '.json')
     identity = {'release': dataclasses.asdict(release), 'builder_sha256': builder_fingerprint()}
     if modifications:
         identity['modifications'] = modifications
-    if with_ublock:
-        identity['ublock_policy'] = mv2ublock.UPDATE_URL
     if not args.force and final.is_file() and manifest_path.is_file():
         try:
             saved = json.loads(manifest_path.read_text())
@@ -511,16 +495,13 @@ def build(release, args):
         if modifications:
             import mv2mods
             mv2mods.plan(binary, modifications)  # Refuse unsupported combinations before MV2 writes.
-        log_suffix = '-ublock' if with_ublock and release.target == 'chromium-arch' else ''
-        patch(binary, args.output / 'logs' / f'{release.target}-{release.version}{log_suffix}.log')
+        patch(binary, args.output / 'logs' / f'{release.target}-{release.version}.log')
         if modifications:
             record = mv2mods.apply(binary, modifications, backup=False)
             identity['embedded_modifications'] = record
             log(f"MODIFIED {release.target}: {len(record['embedded_flags'])} embedded startup defaults")
         if 'win64' in release.target:
             add_windows_portable_tools(root, release.target, bool(modifications and modifications['optimize']))
-        if with_ublock:
-            binary = mv2ublock.package_policy(root, binary, release.target)
         if release.kind == 'arch':
             refresh_mtree(root)
         fd, temporary = tempfile.mkstemp(prefix='.' + final.name + '.', suffix='.partial', dir=args.output)
@@ -570,8 +551,6 @@ def main(argv=None):
     parser.add_argument('--chrome-branding', action='store_true', help='Enable app-menu animation on verified layouts')
     parser.add_argument('--fix-search', action='store_true', help='Fix app-menu search on supported Linux Views layouts')
     parser.add_argument('--branding-resources', type=Path, help='Donor resources.pak with the verified menu animation')
-    parser.add_argument('--with-ublock', action='store_true',
-                        help='Include the official uBlock Origin managed policy in each package')
     parser.add_argument('--flags-file', type=Path, default=HERE / 'flag.txt', help='Build-time startup defaults input')
     args = parser.parse_args(argv)
     if args.list:
@@ -594,7 +573,7 @@ def main(argv=None):
             parser.error(str(error))
     if not args.dry_run:
         needed = ['tar', 'zstd']
-        if any(t in selected for t in ('chromium-arch', 'chromium-arch-ublock', 'chromium-universal', 'chromium-universal-glibc')) or any(t.startswith('chrome-win64-') for t in selected):
+        if any(t in selected for t in ('chromium-arch', 'chromium-universal', 'chromium-universal-glibc')) or any(t.startswith('chrome-win64-') for t in selected):
             needed.append('bsdtar')
         if any(t.startswith('chrome-win64-') for t in selected):
             needed.append('7z')
