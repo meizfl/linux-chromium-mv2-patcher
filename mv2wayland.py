@@ -7,17 +7,33 @@ from mv2ctl import parse_exec_segments
 
 # Wayland::GetPlatformProperties initializes the static properties object and
 # the associated guard. Only the supports_vulkan_compositing byte is changed.
-_PROPERTIES = re.compile(
-    rb'\x55\x48\x89\xe5'
-    rb'\x80\x3d(?P<guard>....)\x00\x74\x37'
-    rb'\x80\x3d(?P<initialized>....)\x00\x75\x25'
-    rb'\xb0\x01\x88\x05(?P<frame>....)\x88\x05(?P<parent>....)'
-    rb'\xc7\x05(?P<flags>....)\x01\x00\x00\x01'
-    rb'\xc6\x05(?P<supports>....)(?P<value>[\x00\x01])'
-    rb'\x88\x05(?P<set_initialized>....)\x48\x8d\x05(?P<properties>....)\x5d\xc3'
-    rb'\x48\x8d\x3d(?P<acquire_guard>....)\xe8....\x85\xc0\x74\xb9',
-    re.DOTALL,
+def _initializer(branches, stores, initialized, retry):
+    guard_branch, return_branch = branches
+    return re.compile(
+        rb'\x55\x48\x89\xe5'
+        rb'\x80\x3d(?P<guard>....)\x00\x74' + guard_branch +
+        rb'\x80\x3d(?P<initialized>....)\x00\x75' + return_branch +
+        stores +
+        rb'\xc7\x05(?P<flags>....)\x01\x00\x00\x01'
+        rb'\xc6\x05(?P<supports>....)(?P<value>[\x00\x01])' +
+        initialized +
+        rb'\x48\x8d\x05(?P<properties>....)\x5d\xc3'
+        rb'\x48\x8d\x3d(?P<acquire_guard>....)\xe8....\x85\xc0\x74' + retry,
+        re.DOTALL,
+    )
+
+
+_LAYOUTS = (
+    # Canary shares an immediate value through AL. Snapshot uses direct stores.
+    (_initializer((rb'\x37', rb'\x25'),
+                  rb'\xb0\x01\x88\x05(?P<frame>....)\x88\x05(?P<parent>....)',
+                  rb'\x88\x05(?P<set_initialized>....)', rb'\xb9'), 0),
+    (_initializer((rb'\x38', rb'\x26'),
+                  rb'\xc6\x05(?P<frame>....)\x01\xc6\x05(?P<parent>....)\x01',
+                  rb'\xc6\x05(?P<set_initialized>....)\x01', rb'\xb8'), 1),
 )
+_DIRECT_STORES = {'frame', 'parent', 'set_initialized'}
+
 # Relative addresses within the verified PlatformProperties layout. The
 # trailing-byte count accounts for memory operands with an immediate value.
 _FIELDS = {
@@ -49,16 +65,17 @@ def locate(image):
     sites = []
     for segment in parse_exec_segments(image):
         delta = segment.vaddr - segment.off
-        for match in _PROPERTIES.finditer(image, segment.off, segment.off + segment.filesz):
-            def destination(name, trailing=0):
-                return match.end(name) + delta + trailing + struct.unpack('<i', match[name])[0]
+        for pattern, immediate in _LAYOUTS:
+            for match in pattern.finditer(image, segment.off, segment.off + segment.filesz):
+                def destination(name, trailing=0):
+                    return match.end(name) + delta + trailing + struct.unpack('<i', match[name])[0]
 
-            properties = destination('properties')
-            if not any(start <= properties and properties + 0x21 <= end for start, end in writable):
-                continue
-            if all(destination(name, trailing) == properties + offset
-                   for name, (offset, trailing) in _FIELDS.items()):
-                sites.append(match.start('value'))
+                properties = destination('properties')
+                if not any(start <= properties and properties + 0x21 <= end for start, end in writable):
+                    continue
+                if all(destination(name, trailing + (immediate if name in _DIRECT_STORES else 0)) == properties + offset
+                       for name, (offset, trailing) in _FIELDS.items()):
+                    sites.append(match.start('value'))
     if len(sites) != 1:
         raise ValueError(f'Wayland Vulkan: expected one verified properties initializer, found {len(sites)}')
     return sites[0]
