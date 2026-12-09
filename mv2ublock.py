@@ -106,13 +106,13 @@ def download():
 
 
 def package_policy(root, binary, target):
-    if target == 'chromium-arch':
+    if target in ('chromium-arch', 'chromium-arch-ublock'):
         write_policy(root / POLICY_FILE)
     elif 'win64' in target:
         write_policy(root / 'ublock-origin-extension-settings.json', windows=True)
     else:
         write_policy(root / POLICY_NAME)
-    if target in ('chromium-arch', 'chromium-snapshot-linux'):
+    if target in ('chromium-arch', 'chromium-arch-ublock', 'chromium-snapshot-linux'):
         install(download(), binary.parent)
         if target == 'chromium-snapshot-linux':
             return install_launcher(binary)

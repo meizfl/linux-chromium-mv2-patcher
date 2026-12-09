@@ -439,17 +439,22 @@ a temporary mount namespace and do not install packages on the build host.
 
 ### uBlock Origin policy in daily builds
 
-GitHub Actions includes `--with-ublock` by default. A manual run can clear
-the `with_ublock` checkbox. Local builds opt in with
-`python3 mv2build.py --with-ublock`.
+Daily builds publish both Arch targets. `chromium-arch` produces the
+ordinary package. `chromium-arch-ublock` produces a separate
+`chromium-arch-ublock-*.pkg.tar.zst` with the managed uBlock Origin policy.
+The packages are alternatives for the same installation. To build both:
 
-Installed Arch and Universal packages ship a managed policy in
+```sh
+python3 mv2build.py --target chromium-arch --target chromium-arch-ublock
+```
+
+The policy variant and installed Universal packages built with `--with-ublock` ship a managed policy in
 `/etc/chromium/policies/managed/`. It targets the official uBlock Origin ID
 and uses the publisher's update feed. This policy applies to Chromium
 system-wide. Administrators with an existing `ExtensionSettings` policy
 should merge the uBlock entry into their configuration.
 
-Portable Linux archives include a policy JSON for an administrator to deploy.
+With the same explicit flag, portable Linux archives include a policy JSON for an administrator to deploy.
 Windows archives include `ublock-origin-extension-settings.json`, the value
 for Chrome's `ExtensionSettings` policy. On Windows, off-store force-install
 requires a Chrome configuration that supports it, such as a domain-managed

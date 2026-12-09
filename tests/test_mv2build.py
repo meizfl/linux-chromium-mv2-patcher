@@ -20,6 +20,11 @@ class BuilderTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
+    def test_default_targets_include_both_arch_variants_but_no_universal(self):
+        for target in ('chromium-arch', 'chromium-arch-ublock'):
+            self.assertIn(target, builder.DEFAULT_TARGETS)
+        self.assertFalse(any(name.startswith('chromium-universal') for name in builder.DEFAULT_TARGETS))
+
     def test_linux_dev_uses_unstable_package_and_requested_name(self):
         packages = b'Package: google-chrome-unstable\nVersion: 159.0.8130.0-1\nArchitecture: amd64\nFilename: pool/dev.deb\nSHA256: abc\n\n'
         with patch.object(builder, 'metadata', return_value=gzip.compress(packages)):

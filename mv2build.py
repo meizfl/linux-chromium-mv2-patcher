@@ -35,7 +35,7 @@ CHANNELS = ('stable', 'beta', 'dev', 'canary')
 TARGETS = (tuple(f'chrome-linux-{c}' for c in CHANNELS)
            + tuple(f'chrome-win64-{c}' for c in CHANNELS)
            + tuple(f'chrome-testing-{p}-{c}' for p in ('linux', 'win64') for c in CHANNELS)
-           + ('chromium-arch', 'chromium-snapshot-linux'))
+           + ('chromium-arch', 'chromium-arch-ublock', 'chromium-snapshot-linux'))
 DEFAULT_TARGETS = TARGETS
 TARGETS += ('chromium-universal', 'chromium-universal-glibc')
 GOOGLE_DEB = 'https://dl.google.com/linux/chrome/deb/'
@@ -124,6 +124,10 @@ class Release:
 
 
 def resolve(target):
+    if target == 'chromium-arch-ublock':
+        base = resolve('chromium-arch')
+        return dataclasses.replace(base, target=target,
+                                   filename=base.filename.replace('chromium-', 'chromium-arch-ublock-', 1))
     if target.startswith('chrome-linux-'):
         channel = target.removeprefix('chrome-linux-')
         package = 'google-chrome-' + ('unstable' if channel == 'dev' else channel)
@@ -462,7 +466,7 @@ def builder_fingerprint():
 
 def build(release, args):
     modifications = getattr(args, 'modifications', None)
-    with_ublock = getattr(args, 'with_ublock', False)
+    with_ublock = release.target == 'chromium-arch-ublock' or getattr(args, 'with_ublock', False)
     filename = release.filename
     tags = []
     if modifications:
@@ -474,7 +478,7 @@ def build(release, args):
     if with_ublock:
         import mv2ublock
         # Chrome update tools locate releases by their established filenames.
-        if release.target.startswith('chromium-'):
+        if release.target.startswith('chromium-') and release.target != 'chromium-arch-ublock':
             tags.append('ublock-' + mv2ublock.VERSION)
     if tags:
         suffix = '.pkg.tar.zst' if filename.endswith('.pkg.tar.zst') else '.tar.zst'
@@ -507,7 +511,8 @@ def build(release, args):
         if modifications:
             import mv2mods
             mv2mods.plan(binary, modifications)  # Refuse unsupported combinations before MV2 writes.
-        patch(binary, args.output / 'logs' / f'{release.target}-{release.version}.log')
+        log_suffix = '-ublock' if with_ublock and release.target == 'chromium-arch' else ''
+        patch(binary, args.output / 'logs' / f'{release.target}-{release.version}{log_suffix}.log')
         if modifications:
             record = mv2mods.apply(binary, modifications, backup=False)
             identity['embedded_modifications'] = record
@@ -589,7 +594,7 @@ def main(argv=None):
             parser.error(str(error))
     if not args.dry_run:
         needed = ['tar', 'zstd']
-        if any(t in selected for t in ('chromium-arch', 'chromium-universal', 'chromium-universal-glibc')) or any(t.startswith('chrome-win64-') for t in selected):
+        if any(t in selected for t in ('chromium-arch', 'chromium-arch-ublock', 'chromium-universal', 'chromium-universal-glibc')) or any(t.startswith('chrome-win64-') for t in selected):
             needed.append('bsdtar')
         if any(t.startswith('chrome-win64-') for t in selected):
             needed.append('7z')
