@@ -531,6 +531,41 @@ R159_POLICY = [
         '0A 74 99 83 F8 05 74 94 EB 84'
         , legacy='ebf2'), bytes.fromhex('7e3a'), bytes.fromhex('9090'), 72, 14,
         bytes.fromhex('488b7f18'), 're-enable helper removes unsupported-manifest reason'),
+    # Chrome for Testing 161.0.8216 startup logging and reason-removal layouts.
+    ('PE', 'N3', _policy_pattern(
+        '83 7A 50 02', '0f853b010000', '90e93b010000',
+        '80 BA 08 02 00 00 00 0F 85 2E 01 00 00 48 8B 09 48 8B 82 28 02 00 00 '
+        '44 8B 88 88 00 00 00 41 83 F9 08 74 0A 41 83 F9 01 0F 85 0D 01 00 00 '
+        '44 8B 48 50 31 F6 41 83 F9 05 74 0A 41 83 F9 0A 0F 85 5A 01 00 00 0F '
+        '57 C0 0F 29 44 24 30 48 C7 44 24 40 00 00 00 00 8B 40 50 48 83 F8 0A '
+        '0F 87 86 01 00 00 48 8D 0D ?? ?? ?? ?? 48 63 04 81 48 01 C8 FF E0 48 '
+        '8D 05 ?? ?? ?? ?? 48 8D 4C 24 68 48 89 01 48 8D 05 ?? ?? ?? ?? 48 89 '
+        '41 08 4C 8D 44 24 58 49 89 08 49 C7 40 08 01 00 00 00 48 8D 05 ?? ?? '
+        '?? ?? 48 8D 54 24 48 48 89 02 48 C7 42 08 2E 00 00 00 48 8D 7C 24 30 '
+        '48 89 F9 E8 ?? ?? ?? ?? 48 0F BE 47 17 48 85 C0 79 0A 48 8B 44 24 38 '
+        '48 8B 7C 24 30 48 8D 4C 24 58 48 89 39 48 89 41 08 C7 44 24 20 01 00 '
+        '00 00 41 B9 06 00 00 00 BA 01 00 00 00 41 B8 05 00 00 00 E8 ?? ?? ?? '
+        '?? 48 8B 08 4C 8B 41 28 48 8D 0D ?? ?? ?? ?? 49 39 C8 75 4D 48 89 C1 '
+        '89 F2 E8 ?? ?? ?? ?? 80 7C 24 47 00 79 19 48 BA FF FF FF FF FF FF FF '
+        '7F 48 23 54 24 40 48 8B 4C 24 30 E8 ?? ?? ?? ?? 48 8B 44 24 78 48 31 '
+        'E0 48 8B 0D ?? ?? ?? ?? 48 39 C1 0F 85 88 00 00 00 48 81 C4 80 00 00 '
+        '00 5B 5F 5E C3 48 89 C1 89 F2 4C 89 C0 FF 15 ?? ?? ?? ?? EB AD 48 8D '
+        '05 ?? ?? ?? ?? E9 FF FE FF FF 48 8D 05 ?? ?? ?? ?? E9 F3 FE FF FF 48 '
+        '8D 05 ?? ?? ?? ?? E9 E7 FE FF FF 48 8D 05 ?? ?? ?? ?? E9 DB FE FF FF '
+        '48 89 D6 44 89 C3 E8 ?? ?? ?? ?? 48 89 F7 48 8B 96 28 02 00 00 48 89 '
+        'C1 41 B8 00 00 80 00 E8 ?? ?? ?? ?? 84 DB 74 04 84 C0 75 27 0F B6 F0 '
+        '83 C6 03 48 8B 87 28 02 00 00 E9 69 FE FF FF'
+        ), bytes.fromhex('0f853b010000'), bytes.fromhex('90e93b010000'), 325, 325,
+        bytes.fromhex('488b442478'), 'startup disable helper return'),
+    ('PE', 'N4', _policy_pattern(
+        '48 83 C4 28 5F 5E C3 83 7E 50 02', '7e32', '9090',
+        '48 8B 7F 18 E8 ?? ?? ?? ?? 48 89 C1 48 89 FA 41 B0 01 E8 ?? ?? ?? ?? '
+        '48 8B 96 28 02 00 00 48 89 C1 41 B8 00 00 80 00 48 83 C4 28 5F 5E E9 '
+        '?? ?? ?? ?? 48 8B 8E 28 02 00 00 8B 41 50 80 BE 08 02 00 00 00 75 15 '
+        '8B 89 88 00 00 00 83 F9 08 77 B0 BA 0A 01 00 00 0F A3 CA 73 A6 83 F8 '
+        '0A 74 A1 83 F8 05 74 9C EB 8D'
+        ), bytes.fromhex('7e32'), bytes.fromhex('9090'), 63, 13,
+        bytes.fromhex('488b7f18'), 're-enable helper removes unsupported-manifest reason'),
 ]
 
 # UserMayInstall's version gate precedes the outlined detail block by hundreds

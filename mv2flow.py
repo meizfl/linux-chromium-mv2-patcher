@@ -887,10 +887,14 @@ def startup_collection_blocks(mm, segs, known_branches, decode_jump, fmt="PE"):
                         preserved = {'rbx', 'rbp', 'r12', 'r13', 'r14', 'r15'}
                         valid = (valid and _register_root(decoder, iterator) in preserved and
                             _register_root(decoder, mask) in preserved and
-                            t0.mnemonic == t1.mnemonic == 'lea' and
+                            t0.mnemonic == 'lea' and t1.mnemonic in ('lea', 'mov') and
                             reg(t0.operands[0]) == x86.X86_REG_RSI and mem(t0.operands[1], iterator, 0x38) and
-                            reg(t1.operands[0]) == x86.X86_REG_RDI and t1.operands[1].type == x86.X86_OP_MEM and
-                            t1.operands[1].mem.base in (x86.X86_REG_RBP, x86.X86_REG_RSP) and not t1.operands[1].mem.index and
+                            reg(t1.operands[0]) == x86.X86_REG_RDI and
+                            ((t1.mnemonic == 'lea' and t1.operands[1].type == x86.X86_OP_MEM and
+                              t1.operands[1].mem.base in (x86.X86_REG_RBP, x86.X86_REG_RSP) and not t1.operands[1].mem.index)
+                             or (t1.mnemonic == 'mov' and reg(t1.operands[1]) and
+                                 _register_root(decoder, reg(t1.operands[1])) in preserved and
+                                 _register_root(decoder, reg(t1.operands[1])) not in live)) and
                             t2.mnemonic == 'mov' and saved.type == x86.X86_OP_MEM and saved.size == 8 and
                             saved.mem.base in (x86.X86_REG_RBP, x86.X86_REG_RSP) and not saved.mem.index and
                             reg(t2.operands[1]) == endreg and t3.mnemonic == 'call' and target(t3) is not None and
