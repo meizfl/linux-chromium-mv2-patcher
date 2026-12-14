@@ -448,3 +448,10 @@ features (the default `--optimize` configuration already enables it).
 Chromium made this platform property false to prevent transparent windows on
 some graphics stacks. The restored path was tested on Radeon RX 5600 XT with
 RADV.
+
+## ⭐ Star this project!
+
+If you like it, hit that star button — it means the world! 🌟
+
+## For donations
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/V7V61YY60F)
